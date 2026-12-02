@@ -1,0 +1,38 @@
+name: catshop-lab-03
+
+on:
+  push:
+    paths:
+      - "lab-03/**"
+      - ".github/workflows/catshop-lab-03.yml"
+      - ".github/workflows/_build-and-test.yml"
+      - ".github/actions/python-deps/**"
+  pull_request:
+    paths:
+      - "lab-03/**"
+      - ".github/workflows/catshop-lab-03.yml"
+      - ".github/workflows/_build-and-test.yml"
+      - ".github/actions/python-deps/**"
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    uses: ./.github/workflows/_build-and-test.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      context: lab-03
+      image-name: catshop-lab-03
+      python-version: "3.13"
+      push: ${{ github.event_name != 'pull_request' }}
+
+  report:
+    needs: build-and-test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: What the reusable workflow handed back
+        env:
+          IMAGE: ${{ needs.build-and-test.outputs.image }}
+          DIGEST: ${{ needs.build-and-test.outputs.digest }}
+        run: echo "${IMAGE}@${DIGEST}"
