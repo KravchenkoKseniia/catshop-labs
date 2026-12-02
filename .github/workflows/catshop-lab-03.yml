@@ -6,12 +6,14 @@ on:
       - "lab-03/**"
       - ".github/workflows/catshop-lab-03.yml"
       - ".github/workflows/_build-and-test.yml"
+      - ".github/workflows/_qa.yml"
       - ".github/actions/python-deps/**"
   pull_request:
     paths:
       - "lab-03/**"
       - ".github/workflows/catshop-lab-03.yml"
       - ".github/workflows/_build-and-test.yml"
+      - ".github/workflows/_qa.yml"
       - ".github/actions/python-deps/**"
   workflow_dispatch:
 
@@ -36,3 +38,14 @@ jobs:
           IMAGE: ${{ needs.build-and-test.outputs.image }}
           DIGEST: ${{ needs.build-and-test.outputs.digest }}
         run: echo "${IMAGE}@${DIGEST}"
+
+  qa:
+    needs: build-and-test
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/_qa.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image: ${{ needs.build-and-test.outputs.image }}@${{ needs.build-and-test.outputs.digest }}
+      qa-dir: lab-03/qa

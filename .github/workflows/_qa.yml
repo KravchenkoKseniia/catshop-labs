@@ -1,0 +1,67 @@
+name: _qa
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: The image to test, pinned by digest (name@sha256:...)
+        type: string
+        required: true
+      qa-dir:
+        description: Folder with compose.qa.yaml and the QA suite
+        type: string
+        required: false
+        default: lab-03/qa
+      profile:
+        description: Compose profile to switch on ("partner" or empty)
+        type: string
+        required: false
+        default: ""
+
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    env:
+      QA_IMAGE: ${{ inputs.image }}
+      QA_DIR: ${{ inputs.qa-dir }}
+      QA_PROFILE: ${{ inputs.profile }}
+      QA_BASE_URL: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Refuse anything that is not a digest
+        run: |
+          case "$QA_IMAGE" in
+            *@sha256:*) echo "testing $QA_IMAGE" ;;
+            *) echo "::error::QA needs an image pinned by digest, got '$QA_IMAGE'"; exit 1 ;;
+          esac
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull the published image
+        run: docker pull "$QA_IMAGE"
+
+      - name: Stack up
+        run: docker compose -f "$QA_DIR/compose.qa.yaml" ${QA_PROFILE:+--profile "$QA_PROFILE"} up -d --wait
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Suite dependencies
+        run: pip install requests==2.32.3 pytest==8.3.4
+
+      - name: QA suite
+        run: python -m pytest "$QA_DIR" -v
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -f "$QA_DIR/compose.qa.yaml" ${QA_PROFILE:+--profile "$QA_PROFILE"} logs
+
+      - name: Stack down
+        if: always()
+        run: docker compose -f "$QA_DIR/compose.qa.yaml" ${QA_PROFILE:+--profile "$QA_PROFILE"} down -v
