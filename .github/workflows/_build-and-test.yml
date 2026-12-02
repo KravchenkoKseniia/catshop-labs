@@ -1,0 +1,86 @@
+name: _build-and-test
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Lab folder with the app, the tests and the Dockerfile
+        type: string
+        required: true
+      image-name:
+        description: Package name in GHCR
+        type: string
+        required: true
+      python-version:
+        type: string
+        required: false
+        default: "3.13"
+      push:
+        description: Push the image to GHCR
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      image:
+        description: Image name without tag
+        value: ${{ jobs.build.outputs.image }}
+      digest:
+        description: sha256 digest of the built image
+        value: ${{ jobs.build.outputs.digest }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ inputs.context }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache pip downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py${{ inputs.python-version }}-${{ hashFiles(format('{0}/requirements*.txt', inputs.context)) }}
+          restore-keys: |
+            pip-${{ runner.os }}-py${{ inputs.python-version }}-
+
+      - uses: ./.github/actions/python-deps
+        with:
+          working-directory: ${{ inputs.context }}
+          python-version: ${{ inputs.python-version }}
+
+      - run: pytest -v
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ inputs.image-name }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        if: inputs.push
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build (and push)
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          push: ${{ inputs.push }}
+          tags: ${{ steps.name.outputs.image }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ inputs.image-name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.image-name }}
