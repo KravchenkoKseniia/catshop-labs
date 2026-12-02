@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       image:
-        description: The image to test, pinned by digest (name@sha256:...)
+        description: The image to test
         type: string
         required: true
       qa-dir:
