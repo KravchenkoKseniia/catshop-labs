@@ -3,7 +3,7 @@ resolver 127.0.0.11 valid=5s ipv6=off;
 upstream web_pool {
   zone web_pool 64k;
 %{ for name in upstreams ~}
-  server ${name}:80 resolve;
+  server ${name}:80 resolve max_fails=1 fail_timeout=5s;
 %{ endfor ~}
 }
 
