@@ -17,6 +17,10 @@ on:
       - ".github/actions/python-deps/**"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-test:
     uses: ./.github/workflows/_build-and-test.yml
