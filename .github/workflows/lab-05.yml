@@ -228,6 +228,18 @@ jobs:
           [ "$got" = "$want" ] || { echo "::error::integration runs $got, not $want"; exit 1; }
           curl -s "${URL}ready"; echo
 
+      - name: one request, and its log lines
+        if: env.APPLY == 'true'
+        env:
+          URL: ${{ steps.where.outputs.url }}
+        run: |
+          rid="evidence-$(date +%s)"
+          curl -s -o /dev/null -H "X-Request-ID: $rid" "${URL}visits"
+          sleep 2
+          for c in $(docker ps --format '{{.Names}}' | grep '^integration-app-'); do
+            docker logs --tail 200 "$c" 2>&1 | grep -F "$rid" || true
+          done
+
   prod:
     needs: [resolve, integration]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
