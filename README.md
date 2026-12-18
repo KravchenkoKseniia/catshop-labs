@@ -1,4 +1,82 @@
-# catshop-labs — your repository for the whole course
+# catshop-labs
+
+My work for the KSE "CI/CD basics" course: one small Flask app (`catshop`), taken from a laptop
+to two running environments, one lab per folder. The course's own instructions are kept
+[below](#about-the-course).
+
+## What is where
+
+| Path | What it is |
+|---|---|
+| `lab-01/` | the app in a container: multi-stage `Dockerfile`, `compose.yaml` with Postgres |
+| `lab-02/` | tests, build and publish: `.github/workflows/publish-lab-02.yml` |
+| `lab-03/` | the same pipeline without repetition: reusable `_build-and-test.yml`, `_qa.yml`, composite action `.github/actions/python-deps` |
+| `lab-04/` | the first stack in Terraform on the course server (in PR #4) |
+| `lab-05/app/` | **the app that runs today**: metrics, JSON logs, request ids |
+| `lab-05/modules/stack/` | one environment: network, Postgres, two app copies, an nginx proxy |
+| `lab-05/envs/integration/`, `lab-05/envs/prod/` | the two environments: same module, different values, separate state |
+| `lab-05/edge/` | the front door: the only public port, routes `/integration/` and `/prod/` |
+| `lab-05/PROMOTION.md` | proof that one digest went to both environments |
+| `lab-06/QUERIES.md`, `lab-06/obs/` | the metrics queries, and a local VictoriaMetrics + Grafana with a provisioned dashboard |
+| `.github/workflows/lab-05.yml` | **the pipeline** |
+| `.github/workflows/lab-0N.yml`, `lab-0N-check.yml`, `pr-complete.yml` | the course's graders |
+
+## The pipeline, from a commit to prod
+
+`.github/workflows/lab-05.yml`, on a push to `main`:
+
+1. **build**: builds the image once and pushes it to GHCR as `:<sha>`.
+2. **resolve**: asks the registry for the digest and checks it is what was just built. From here on
+   only `image@sha256:...` is used, never a tag.
+3. **edge**: `terraform apply` for the front door.
+4. **integration**: `terraform apply` with the `integration` Environment's secrets, then checks that
+   `/version` reports the same digest.
+5. **prod**: waits for my approval (the `prod` Environment has a required reviewer and accepts `main`
+   only), then the same apply and the same digest check.
+
+A pull request runs only build, resolve and `terraform plan`. It never applies.
+
+- **State**: remote, on the course server (`catshop-state`), one state per root: `lab-05-edge`,
+  `lab-05-integration`, `lab-05-prod`. Locked during a run. Never in git (`.gitignore`).
+- **Credentials**: none in the repository. The SSH certificate and the state token are minted per
+  run from GitHub OIDC. The registry login is the run's `GITHUB_TOKEN`.
+- **Per-environment config**: GitHub Environments `integration` and `prod` hold the same names with
+  different values: secrets `DB_PASSWORD`, `APP_SECRET`, variable `CAT_GREETING`.
+- **Monitoring**: the course platform scrapes `/metrics` from every app copy through
+  `/<env>/metrics/<N>`. The edge refuses those routes from the internet (`403`).
+
+## Running it locally
+
+The monitoring platform with the dashboard (see `lab-06/obs/README.md`):
+
+```bash
+cd lab-06/obs && docker compose up    # Grafana on :3000, vmui on :8428
+```
+
+## What I would do differently, with more time or a real budget
+
+Everything here is something I ran into in labs 1-6. Each item says where I saw it and what fixing it would cost.
+
+### With a real budget
+
+- Prod on its own machine, or at least with memory limits. Both environments and the edge share one 512 MB space. A leak or a heavy query in integration can kill prod. With a budget, prod gets its own host. Without one, each container would get its own `memory` limit in the module. The price: a second server, or tuning the limits by hand. Too low a limit and Docker kills the app itself.
+- Backups for the prod database. Today prod data is one Docker volume with no copy. A `docker rm -f` or a `terraform destroy` on the wrong root loses it. I would run a scheduled `pg_dump` to storage outside the server, or use a managed Postgres. The price: storage, and a restore I must actually test, or the backup is only a hope.
+- My own registry mirror. Docker Hub blocked the runner IPs three times in a row. I moved to `mirror.gcr.io`, so now my build depends on Google's mirror instead. A pull-through cache I run myself removes both. The price: one more service to run and keep patched.
+
+### With more time
+
+- Base images by digest too. I deploy my own image by digest, but `postgres:16-alpine` and `nginx:1.27-alpine` are still pulled by tag. Integration and prod can end up with different bytes if they are deployed on different days. The price: a bot or a monthly task to bump the digests, or I silently stay on old versions.
+- A PR build that does not push. Today a push to the branch and its PR both build the same commit and push the same `:<sha>` tag, so the tag moves. Deploys go by digest, so nothing breaks, but the tag lies. With more time I would build once on the PR and promote that digest on merge. The price: a more complex workflow.
+- An "empty second plan" check after every apply. Lab 4's grader checked that the second plan is empty. My lab 5 pipeline does not. One `terraform plan -detailed-exitcode` per root after apply would prove the state matches the world on every run.
+- Retries around the course server. `curl: (28) Failed to connect to grizik.tech` failed a run once in lab 4 and at least twice in lab 6. Each time I re-ran by hand. A retry with backoff in the step would make a short outage a delay instead of a red run. The price: a run that really is broken takes longer to fail.
+- Merge earlier. `workflow_dispatch` only exists for workflows already on `main`, so in labs 5 and 6 I temporarily let a branch deploy to prod. That is exactly the "gate by branch name" I wanted to avoid. Small PRs merged right after each lab would have kept `main` the only way into prod.
+- `/boom` out of prod. I left it there to prove the error counter works, but anyone on the internet can push my prod error rate up. I would enable it per environment with a variable, or put it behind a header the edge only lets in from inside.
+- Saturation I can actually read. I only have process memory and CPU, with no limit to compare them to. With container limits from the first item, "memory used / limit" becomes a real saturation signal, and I would alert on it.
+
+
+---
+
+## About the course
 
 One repository. One folder per lab. Every lab lands here, so by December this repo *is* your
 portfolio: a commit history that shows an application going from a laptop to production.
