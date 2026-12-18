@@ -18,7 +18,6 @@ to two running environments, one lab per folder. The course's own instructions a
 | `lab-05/edge/` | the front door: the only public port, routes `/integration/` and `/prod/` |
 | `lab-05/PROMOTION.md` | proof that one digest went to both environments |
 | `lab-06/QUERIES.md`, `lab-06/obs/` | the metrics queries, and a local VictoriaMetrics + Grafana with a provisioned dashboard |
-| `lab-06/MILESTONE.md` | what I would do differently with more time or a real budget |
 | `.github/workflows/lab-05.yml` | **the pipeline** |
 | `.github/workflows/lab-0N.yml`, `lab-0N-check.yml`, `pr-complete.yml` | the course's graders |
 
