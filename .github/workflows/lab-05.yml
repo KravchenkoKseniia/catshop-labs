@@ -6,7 +6,7 @@ on:
       - "lab-05/**"
       - ".github/workflows/lab-05.yml"
   push:
-    branches: [main, lab-06]
+    branches: [main]
     paths:
       - "lab-05/**"
       - ".github/workflows/lab-05.yml"
@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APPLY: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06') }}
+  APPLY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
   TF_IN_AUTOMATION: "1"
 
 jobs:
@@ -242,7 +242,7 @@ jobs:
 
   prod:
     needs: [resolve, integration]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
