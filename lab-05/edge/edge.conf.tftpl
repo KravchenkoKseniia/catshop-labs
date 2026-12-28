@@ -9,6 +9,16 @@ server {
   }
 %{ for env in envs ~}
 
+  location ~ ^/${env}/metrics(/.*)?$ {
+    if ($http_x_forwarded_for) {
+      return 403;
+    }
+    set $upstream http://${env}-proxy:80;
+    rewrite ^/${env}/(.*)$ /$1 break;
+    proxy_pass $upstream;
+    proxy_connect_timeout 2s;
+  }
+
   location /${env}/ {
     set $upstream http://${env}-proxy:80;
     rewrite ^/${env}/(.*)$ /$1 break;

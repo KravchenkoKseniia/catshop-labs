@@ -48,4 +48,5 @@ services:
       GF_USERS_DEFAULT_THEME: light
     volumes:
       - ./grafana:/etc/grafana/provisioning/datasources:ro
+      - ./dashboards:/etc/grafana/provisioning/dashboards:ro
     ports: ["3000:3000"]

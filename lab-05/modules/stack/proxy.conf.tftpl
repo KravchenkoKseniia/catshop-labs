@@ -10,6 +10,18 @@ upstream app_pool {
 server {
   listen 80;
 
+%{ for i, name in upstreams ~}
+  location = /metrics/${i} {
+    set $copy http://${name}:8080;
+    proxy_pass $copy/metrics;
+    proxy_connect_timeout 1s;
+  }
+
+%{ endfor ~}
+  location /metrics {
+    return 404;
+  }
+
   location / {
     proxy_pass http://app_pool;
     proxy_next_upstream error timeout http_502 http_503;

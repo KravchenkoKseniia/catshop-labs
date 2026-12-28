@@ -11,6 +11,8 @@ it. So this file's job is to make that difference visible:
     /version   WHICH BYTES        the digest this image was deployed as
     /visits    OUR state          a counter, in this environment's own database
     /cats      the shop           the catalogue, with this environment's greeting
+    /metrics   HOW IT IS DOING    requests, errors and latency, per copy (lab 6)
+    /boom      a 500 on purpose   so the error counter is known to move (lab 6)
 
 Nothing here reads a file to decide how to behave and nothing here knows the
 name of a machine. Everything comes from the environment, which is the whole
@@ -20,14 +22,51 @@ Do not change this file in lab 5. Lab 6 changes it, and that is lab 6.
 """
 import hashlib
 import json
+import logging
 import os
 import socket
+import sys
 import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Flask, jsonify, request
+import flask.cli
+from flask import Flask, Response, g, has_request_context, jsonify, request
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from werkzeug.exceptions import HTTPException
 
 app = Flask(__name__)
+
+# ── logs: one JSON object per line, nothing else on stdout ───────────────────
+logging.getLogger("werkzeug").disabled = True
+flask.cli.show_server_banner = lambda *args, **kwargs: None
+
+
+def log(level, msg, **fields):
+    line = {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "level": level,
+        "msg": msg,
+    }
+    if has_request_context() and "request_id" in g:
+        line["request_id"] = g.request_id
+    line.update(fields)
+    sys.stdout.write(json.dumps(line, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+# ── metrics: bounded labels only ─────────────────────────────────────────────
+REQUESTS = Counter("app_requests_total", "Requests served", ["route", "method", "status"])
+ERRORS = Counter("app_errors_total", "Requests answered with a 5xx", ["route"])
+LATENCY = Histogram(
+    "app_request_seconds",
+    "Time to answer a request",
+    ["route"],
+    # Most of this app answers in well under 5 ms, where the defaults have one
+    # bucket; the top end covers the database routes and their 3 s timeout.
+    buckets=(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+)
 
 # ── what the environment decides ─────────────────────────────────────────────
 # The name of the environment. Deliberately NOT part of the configuration hash
@@ -118,12 +157,12 @@ def init_db():
                     "CREATE TABLE IF NOT EXISTS visits ("
                     "  id serial PRIMARY KEY, at timestamptz DEFAULT now())"
                 )
-            print(f"db ready after {attempt} attempt(s)", flush=True)
+            log("info", "db ready", attempts=attempt)
             return True
         except Exception as exc:  # noqa: BLE001 — any driver error means "not yet"
-            print(f"db not ready ({attempt}/{DB_RETRIES}): {exc}", flush=True)
+            log("warning", "db not ready", attempt=attempt, of=DB_RETRIES, error=str(exc)[:200])
             time.sleep(1)
-    print("giving up on the database — /visits will answer 503", flush=True)
+    log("error", "giving up on the database, /visits will answer 503")
     return False
 
 
@@ -140,8 +179,57 @@ def bump_file():
     COUNTER_FILE.write_text(str(n))
     return n
 
+def _route():
+    return request.url_rule.rule if request.url_rule else "unmatched"
+
+
+@app.before_request
+def start_request():
+    g.start = time.perf_counter()
+    rid = request.headers.get("X-Request-ID", "").strip()
+    g.request_id = rid[:128] if rid else uuid.uuid4().hex
+    log("info", "request started", method=request.method, route=_route())
+
+
+@app.after_request
+def finish_request(response):
+    route = _route()
+    seconds = time.perf_counter() - g.get("start", time.perf_counter())
+    REQUESTS.labels(route, request.method, str(response.status_code)).inc()
+    LATENCY.labels(route).observe(seconds)
+    if response.status_code >= 500:
+        ERRORS.labels(route).inc()
+    response.headers["X-Request-ID"] = g.get("request_id", "")
+    log(
+        "error" if response.status_code >= 500 else "info",
+        "request finished",
+        method=request.method,
+        route=route,
+        status=response.status_code,
+        ms=round(seconds * 1000, 2),
+    )
+    return response
+
+
+@app.errorhandler(Exception)
+def unhandled(exc):
+    if isinstance(exc, HTTPException):
+        return exc
+    log("error", "unhandled exception", error=f"{type(exc).__name__}: {exc}"[:300])
+    return jsonify(error="internal error", request_id=g.get("request_id")), 500
+
 
 # ── routes ───────────────────────────────────────────────────────────────────
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
+
+
+@app.get("/boom")
+def boom():
+    raise RuntimeError("boom, on purpose")
+
+
 @app.get("/health")
 def health():
     """Liveness. Says nothing about the database, on purpose."""
@@ -197,8 +285,10 @@ def visits():
     """This environment's own state, in this environment's own database."""
     try:
         n = bump_db() if DATABASE_URL else bump_file()
+        log("info", "visit counted", visits=n)
         return jsonify(visits=n, store="postgres" if DATABASE_URL else "file", env=APP_ENV)
     except Exception as exc:  # noqa: BLE001
+        log("error", "visit not counted", error=str(exc)[:200])
         return jsonify(error=str(exc)[:200], store="postgres" if DATABASE_URL else "file"), 503
 
 
@@ -221,10 +311,13 @@ if __name__ == "__main__":
     if DATABASE_URL:
         init_db()
     port = int(os.environ.get("PORT", "8080"))
-    print(
-        f"catshop up on {port} env={APP_ENV} config={config_hash()} "
-        f"store={'postgres' if DATABASE_URL else COUNTER_FILE}",
-        flush=True,
+    log(
+        "info",
+        "catshop up",
+        port=port,
+        env=APP_ENV,
+        config=config_hash(),
+        store="postgres" if DATABASE_URL else str(COUNTER_FILE),
     )
     # Threaded, single process. One process is why a counter in memory is a
     # counter, which matters the moment lab 6 adds one.

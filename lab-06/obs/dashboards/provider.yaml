@@ -1,0 +1,9 @@
+# Dashboards are provisioned from files too, for the same reason as the
+# datasource: a dashboard clicked together lives only in Grafana's database.
+apiVersion: 1
+
+providers:
+  - name: catshop
+    type: file
+    options:
+      path: /etc/grafana/provisioning/dashboards
